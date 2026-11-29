@@ -39,8 +39,28 @@ test('public pages refuse framing',async()=>{
   const response=await worker.fetch(new Request('https://sparkle.example'+path),f.env);
   assert.equal(response.headers.get('X-Frame-Options'),'DENY');
   assert.match(response.headers.get('Content-Security-Policy'),/frame-ancestors 'none'/);
+  assert.match(response.headers.get('Content-Security-Policy'),/script-src 'self' https:\/\/static\.cloudflareinsights\.com/);
+  assert.match(response.headers.get('Content-Security-Policy'),/connect-src 'self' https:\/\/cloudflareinsights\.com/);
  }
 });
+test('workers.dev browser origin redirects to the canonical custom domain while health stays available',async()=>{
+ const f=fixture();f.env.CANONICAL_ORIGIN='https://sparklecoder.premmacharla.me';let assetCalls=0;
+ f.env.ASSETS={fetch:async()=>{assetCalls++;return new Response('<!doctype html>',{headers:{'Content-Type':'text/html'}});}};
+ for(const path of ['/?from=bookmark','/agent.js?release=latest','/api/info?check=1','/admin/payments']){
+  const response=await worker.fetch(new Request('https://sparkle-pilot-7f7948.pexxoraa.workers.dev'+path),f.env);
+  assert.equal(response.status,308,path);
+  assert.equal(response.headers.get('Location'),'https://sparklecoder.premmacharla.me'+path,path);
+  assert.equal(response.headers.get('Cache-Control'),'no-store');
+ }
+ assert.equal(assetCalls,0,'Alias requests must redirect before serving assets');
+ const health=await worker.fetch(new Request('https://sparkle-pilot-7f7948.pexxoraa.workers.dev/healthz'),f.env);
+ assert.equal(health.status,200);assert.equal((await health.json()).service,'sparkle-pilot');
+ const canonical=await worker.fetch(new Request('https://sparklecoder.premmacharla.me/'),f.env);
+ assert.equal(canonical.status,200);assert.equal(assetCalls,1,'Canonical origin serves the app shell');
+ const post=await worker.fetch(new Request('https://sparkle-pilot-7f7948.pexxoraa.workers.dev/api/me',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}),f.env);
+ assert.notEqual(post.status,308,'Non-navigation writes must not be redirected cross-origin');
+});
+
 test('registration, manual payment approval, exact credit pack and no double credit',async()=>{
  const f=fixture(),id=await f.approve();let me=(await f.api('/api/me')).body;
  assert.equal(me.balance_tokens,1000000);assert.equal(me.available_tokens,1000000);assert.equal(me.ready,true);
