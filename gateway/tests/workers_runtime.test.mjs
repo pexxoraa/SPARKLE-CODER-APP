@@ -35,6 +35,9 @@ test('Workers runtime sends model/engine requests, settles exact usage, and refu
     const cookie=login.headers.get('Set-Cookie').split(';')[0];
     const diagnostic=await send('/api/admin/model-check',{}, {Origin:'http://localhost',Cookie:cookie});
     assert.equal(diagnostic.status,200,JSON.stringify(await diagnostic.clone().json()));assert.equal((await diagnostic.json()).ok,true);
+    const internalDiagnostic=await send('/api/admin/model-check',{}, {'X-Sparkle-Relay':'R'.repeat(64)});
+    assert.equal(internalDiagnostic.status,200,JSON.stringify(await internalDiagnostic.clone().json()));
+    assert.equal((await internalDiagnostic.json()).ok,true);
     const body={messages:[{role:'user',content:'Hello'}],max_tokens:64},auth={Authorization:'Bearer '+device,'Idempotency-Key':'runtime-request-0001'};
     const result=await send('/v1/chat/completions',body,auth);assert.equal(result.status,200,await result.clone().text());
     assert.equal(result.headers.get('X-Sparkle-Charged-Tokens'),'15');
@@ -49,7 +52,7 @@ test('Workers runtime sends model/engine requests, settles exact usage, and refu
     const rotatedState=await send('/api/engine/state',undefined,auth);assert.equal(rotatedState.status,200);assert.equal((await rotatedState.json()).projects[0].id,'stable-runtime-project');
     redirect=true;
     const rejected=await send('/api/engine/state',undefined,auth);assert.equal(rejected.status,502);assert.match((await rejected.json()).error,/redirected/);
-    const providerRedirect=await send('/v1/chat/completions',body,{...auth,'Idempotency-Key':'runtime-request-0002'});assert.equal(providerRedirect.status,502);
+    const providerRedirect=await send('/v1/chat/completions',body,{...auth,'Idempotency-Key':'runtime-request-0002'});assert.equal(providerRedirect.status,502);assert.equal(providerRedirect.headers.get('X-Sparkle-Provider-Status'),'307');
     assert.ok(calls.every(call=>!call.url.includes('untrusted')),'Redirect destinations must never receive credentials');
   }finally{await mf.dispose();}
 });

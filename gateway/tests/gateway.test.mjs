@@ -4,7 +4,7 @@ import {D1} from './helpers.mjs';
 import worker, {cleanup} from '../src/worker.mjs';
 
 function fixture(){
- const env={DB:new D1(),ADMIN_SECRET:'A'.repeat(64),CACHE_SECRET:'B'.repeat(64),UPI_ID:'owner@bank',PAYEE_NAME:'Pilot owner',NVIDIA_API_KEY:'private-provider-test-key',MAX_MEMBERS:'50',MAX_INFLIGHT:'3'};
+ const env={DB:new D1(),ADMIN_SECRET:'A'.repeat(64),CACHE_SECRET:'B'.repeat(64),UPI_ID:'owner@bank',PAYEE_NAME:'Pilot owner',NVIDIA_API_KEY:'private-provider-test-key',ENGINE_SECRET:'R'.repeat(64),MAX_MEMBERS:'50',MAX_INFLIGHT:'3'};
  let calls=0;env.UPSTREAM={fetch:async(url,options)=>{calls++;assert.equal(url,'https://integrate.api.nvidia.com/v1/chat/completions');assert.equal(options.headers.Authorization,'Bearer '+env.NVIDIA_API_KEY);
   return Response.json({choices:[{message:{role:'assistant',content:'Created the page.'},finish_reason:'stop'}],usage:{prompt_tokens:120,completion_tokens:30}});}};
  const device='device_'+crypto.randomUUID().replaceAll('-','')+'A'.repeat(20);
@@ -166,14 +166,41 @@ test('owner AI diagnostic requires admin access and does not change member billi
  assert.equal(f.env.DB.db.prepare('SELECT COUNT(*) AS n FROM requests').get().n,0);
  assert.ok(!JSON.stringify(result.body).includes(f.env.NVIDIA_API_KEY));
 });
+test('relay-protected model diagnostic exposes a bounded provider reason without member billing',async()=>{
+ const f=fixture();await f.approve();const before=(await f.api('/api/me')).body;
+ const denied=await f.api('/api/admin/model-check',{}, {secret:null,extra:{'X-Sparkle-Relay':'wrong'}});
+ assert.equal(denied.status,401);
+ f.env.UPSTREAM.fetch=async()=>new Response(JSON.stringify({error:{message:'The hosted model endpoint is no longer available.'}}),{status:410});
+ const result=await f.api('/api/admin/model-check',{}, {secret:null,extra:{'X-Sparkle-Relay':f.env.ENGINE_SECRET}});
+ assert.equal(result.status,502);assert.equal(result.body.http_status,410);
+ assert.match(result.body.provider_detail,/no longer available/);
+ const after=(await f.api('/api/me')).body;assert.equal(after.balance_tokens,before.balance_tokens);assert.equal(after.held_tokens,0);
+ assert.equal(f.env.DB.db.prepare('SELECT COUNT(*) AS n FROM requests').get().n,0);
+});
 test('rejected provider calls release holds and shared NVIDIA key never reaches users',async()=>{
  const f=fixture();await f.approve();f.env.UPSTREAM.fetch=async()=>new Response('secret '+f.env.NVIDIA_API_KEY,{status:401});
- const result=await f.infer();assert.equal(result.status,502);assert.ok(!JSON.stringify(result).includes(f.env.NVIDIA_API_KEY));
+ const result=await f.infer();assert.equal(result.status,401);
+ assert.equal(result.headers.get('X-Sparkle-Provider-Status'),'401');
+ assert.ok(!JSON.stringify(result).includes(f.env.NVIDIA_API_KEY));
  const me=(await f.api('/api/me')).body;assert.equal(me.balance_tokens,1000000);assert.equal(me.held_tokens,0);
+});
+test('provider HTTP 410 is a definite failure, releases the reservation, and is not retried',async()=>{
+ const f=fixture();await f.approve();let calls=0;
+ f.env.UPSTREAM.fetch=async()=>{calls++;return new Response(JSON.stringify({error:{message:'Free hosted endpoint retired.'}}),{status:410});};
+ const id='retired_model_request_1234';
+ const result=await f.infer(id);assert.equal(result.status,410);
+ assert.equal(result.headers.get('X-Sparkle-Provider-Status'),'410');
+ assert.equal(result.headers.get('X-Sparkle-Safe-Retry'),null);
+ let me=(await f.api('/api/me')).body;assert.equal(me.balance_tokens,1000000);assert.equal(me.held_tokens,0);
+ const row=f.env.DB.db.prepare('SELECT state,charged,http_status,note FROM requests WHERE id=?').get(id);
+ assert.equal(row.state,'failed');assert.equal(row.charged,0);assert.equal(row.http_status,410);assert.match(row.note,/HTTP 410/);
+ const retry=await f.infer(id);assert.equal(retry.status,410);assert.equal(calls,1);
+ me=(await f.api('/api/me')).body;assert.equal(me.balance_tokens,1000000);assert.equal(me.held_tokens,0);
 });
 test('explicit provider 5xx releases the hold and permits a fresh safe retry',async()=>{
  const f=fixture();await f.approve();f.env.UPSTREAM.fetch=async()=>new Response('temporary failure',{status:500});
- const result=await f.infer();assert.equal(result.status,502);
+ const result=await f.infer();assert.equal(result.status,500);
+ assert.equal(result.headers.get('X-Sparkle-Provider-Status'),'500');
  assert.equal(result.headers.get('X-Sparkle-Safe-Retry'),'true');assert.equal(result.headers.get('Retry-After'),'2');
  const me=(await f.api('/api/me')).body;assert.equal(me.balance_tokens,1000000);assert.equal(me.held_tokens,0);
  const row=f.env.DB.db.prepare('SELECT state,charged,note FROM requests').get();

@@ -17,7 +17,7 @@ HOSTS_REQUIRING_A_KEY = ("integrate.api.nvidia.com", SPARKLE_GATEWAY_HOST)
 class Config:
     _runtime_api_key: str | None = field(default=None, init=False, repr=False)
     base_url: str = "https://integrate.api.nvidia.com/v1"
-    model: str = "nvidia/nemotron-3-super-120b-a12b"
+    model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     api_key_env: str = "NVIDIA_API_KEY"
     tool_format: str = "native"
     temperature: float = 1.0
@@ -131,7 +131,7 @@ def load_config(workspace: Path, overrides: dict | None = None) -> Config:
 
 CONFIG_TEMPLATE = '''# Personal Nemotron coding agent. Keep API keys in environment variables or enter them in the app.
 base_url = "https://integrate.api.nvidia.com/v1"
-model = "nvidia/nemotron-3-super-120b-a12b"
+model = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 api_key_env = "NVIDIA_API_KEY"
 tool_format = "native"
 

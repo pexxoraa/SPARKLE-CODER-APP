@@ -6,8 +6,8 @@ function endpointHost(value) { try { return new URL(value).hostname; } catch (_)
 function hostedNoKey(baseUrl) { const host=endpointHost(baseUrl); return host==="integrate.api.nvidia.com" || Boolean(host&&host===endpointHost(sparkleGatewayUrl)); }
 function cloudAccessUrl(baseUrl) { return new URL("/", baseUrl).href; }
 const modelAliases = {
-  "SPARKLE Core":"nvidia/nemotron-3-super-120b-a12b",
-  "SPARKLE Fast":"nvidia/nemotron-3-nano-30b-a3b",
+  "SPARKLE Core":"nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "SPARKLE Fast":"nvidia/nemotron-3.5-lightning-30b-a3b",
   "SPARKLE Advanced":"nvidia/nemotron-3-ultra-550b-a55b",
 };
 function wireModel(value) { return modelAliases[value] || value; }
@@ -410,7 +410,7 @@ async function api(path, body) {
 function toast(message) { id("toast").textContent = message; id("toast").classList.add("visible"); clearTimeout(toastTimer); toastTimer = setTimeout(() => id("toast").classList.remove("visible"), 5000); }
 function busy() { return currentRun && ["queued", "running", "approval", "pausing", "paused_by_user", "stopping"].includes(currentRun.status); }
 function friendly(status) { return ({checked:"Checks passed",answered:"Answer ready",needs_input:"Your input needed",running:"Working",queued:"Starting",approval:"Needs approval",stopping:"Stopping",pausing:"Pausing",paused_by_user:"Paused by you",blocked:"Needs attention",unverified:"Checks pending",paused:"Paused",interrupted:"Stopped",undone:"Undone"})[status] || "Ready"; }
-function shortModel(model) { if (model.includes("super")) return "SPARKLE Core"; if (model.includes("ultra")) return "SPARKLE Advanced"; if (model.includes("nano")) return "SPARKLE Fast"; if (/nvidia|nemotron/i.test(model)) return "SPARKLE AI"; return model.split("/").pop() || "SPARKLE AI"; }
+function shortModel(model) { if (model.includes("super")) return "SPARKLE Core"; if (model.includes("ultra")) return "SPARKLE Advanced"; if (model.includes("lightning") || model.includes("nano")) return "SPARKLE Fast"; if (/nvidia|nemotron/i.test(model)) return "SPARKLE AI"; return model.split("/").pop() || "SPARKLE AI"; }
 async function action(fn) { try { await fn(); } catch (error) { toast(error.message); } }
 function emptyPanel(text, description) { const e = node("div", "empty-detail"); const symbol = node("span"); symbol.innerHTML = icon("code"); e.append(symbol, node("strong", "", text), node("p", "", description)); return e; }
 function changeView(name) {

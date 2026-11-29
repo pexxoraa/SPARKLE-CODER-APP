@@ -210,6 +210,25 @@ class EfficiencyTests(unittest.TestCase):
         ids=[call.args[0].get_header('Idempotency-key') for call in read.call_args_list]
         self.assertEqual(len(ids),3);self.assertEqual(len(set(ids)),3);self.assertEqual(wait.call_count,2)
 
+    def test_provider_410_is_not_retried_and_explains_retired_hosted_model(self):
+        config=Config();config._runtime_cloud=True;client=NemotronClient(config)
+        gone=urllib.error.HTTPError(config.base_url,410,'Gone',{'X-Sparkle-Provider-Status':'410'},None)
+        with patch.object(client,'_read',side_effect=gone) as read,patch.object(client,'wait_retry') as wait:
+            with self.assertRaisesRegex(ModelError,'HTTP 410.*hosted model endpoint is no longer available'):
+                client.complete([{'role':'user','content':'Hello'}],[])
+        self.assertEqual(read.call_count,1);wait.assert_not_called()
+
+    def test_nemotron_35_super_uses_the_reasoning_flag_in_thorough_mode(self):
+        config=Config(model='nvidia/nemotron-3.5-super-vl-120b-a12b',efficiency='thorough')
+        config._runtime_cloud=True;client=NemotronClient(config);requests=[]
+        def read(request):
+            requests.append(request)
+            return b'{"choices":[{"message":{"content":"OK"}}],"usage":{"prompt_tokens":10,"completion_tokens":2}}'
+        with patch.object(client,'_read',side_effect=read):
+            client.complete([{'role':'user','content':'Hello'}],[])
+        body=json.loads(requests[0].data)
+        self.assertTrue(body['chat_template_kwargs']['enable_thinking'])
+
     def test_ambiguous_gateway_502_is_not_replayed_into_a_409(self):
         config=Config();config._runtime_cloud=True;client=NemotronClient(config)
         failure=urllib.error.HTTPError(config.base_url,502,'uncertain',{},None)

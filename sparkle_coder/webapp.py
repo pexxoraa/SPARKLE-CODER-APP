@@ -198,7 +198,7 @@ class AppService:
                 config.extra_body = {}
             if self.account.url:
                 config.base_url = self.account.url + '/v1'
-                config.model = 'nvidia/nemotron-3-super-120b-a12b'
+                config.model = 'nvidia/nemotron-3.5-super-vl-120b-a12b'
                 config._runtime_api_key = self.account.secret
                 config._runtime_cloud = True
                 config.extra_body = {}

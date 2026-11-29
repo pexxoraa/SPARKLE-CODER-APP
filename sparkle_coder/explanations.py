@@ -120,16 +120,28 @@ def simple_recovery(state, message="", action="checks"):
     if action == "connection" or any(x in message for x in ("Model API HTTP", "model endpoint", "connection attempts")):
         title = "The model connection needs attention"
         explanation = "SPARKLE CODER could not get a usable reply from the model service. Your project is saved."
-        if "401" in message:
-            explanation = "The model service did not accept the API key. Your project is saved."
+        next_step = "Check the model connection, then resume the saved task. If the provider is down, retry later."
+        if "410" in message:
+            explanation = "The configured model's hosted endpoint is no longer available. Your project is saved."
+            next_step = "The owner must switch to a currently available model and test it before you resume this saved task."
+        elif "409" in message:
+            explanation = "An earlier model request has not settled or needs review. Your project is saved."
+            next_step = "Open Account to review held tokens. Resume after the earlier request has been resolved."
+        elif "401" in message:
+            explanation = "The model service rejected the configured credential. Your project is saved."
+            next_step = "Open Account to check access, or ask the owner to reconnect the shared provider credential, then resume."
+        elif "403" in message:
+            explanation = "The model provider denied access to the selected model. Your project is saved."
+            next_step = "The owner must check NVIDIA model access and endpoint permissions before you resume."
         elif "429" in message:
             explanation = "The model service is temporarily limiting requests. Your project is saved."
+        elif "402" in message:
+            explanation = "There are not enough available credits for this model request. Your project is saved."
+            next_step = "Open Account to check the balance and request a top-up, then resume the saved task."
         return {"title": title, "message": explanation, "what_happened": explanation,
-                "meaning": "This is a connection issue, not proof of a problem in your project.",
-                 "next_step": ("Open Account to check access and credits, then resume the saved task."
-                              if "HTTP 401" in message or "HTTP 402" in message else
-                              "Check the model connection, then resume the saved task. If the provider is down, retry later."),
-                "technical_details": message, "action": "connection", "can_auto_fix": False}
+                "meaning": "This is a model-service issue, not proof of a problem in your project. Your project and task are saved.",
+                "next_step": next_step, "technical_details": message,
+                "action": "connection", "can_auto_fix": False}
     return {"title": "One detail is needed to continue", "message": message[:800],
             "what_happened": message[:800], "meaning": "Your work is saved.",
             "next_step": "Reply in the task box below, then choose Continue.", "technical_details": message,

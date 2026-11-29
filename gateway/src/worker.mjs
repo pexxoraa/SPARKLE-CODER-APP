@@ -39,7 +39,7 @@ const ADMIN_PAGES = new Map([
   ['/admin/recovery','/admin-recovery.html'],['/admin/usage','/admin-usage.html'],
   ['/admin/audit','/admin-audit.html']
 ]);
-const MODEL = 'nvidia/nemotron-3-super-120b-a12b';
+const MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const fail = (status, message) => { throw new HttpError(status, message); };
 const sql = (env, query, ...args) => env.DB.prepare(query).bind(...args);
@@ -283,9 +283,27 @@ async function existingResponse(env,record,account,requestHash) {
   if(record.state==='succeeded'&&record.response_cipher&&record.completed>now()-900)
     return new Response(await crypt(env,record.response_cipher,true),{headers:{'Content-Type':'application/json','X-Sparkle-Replayed':'true'}});
   if(record.state==='inflight')return json({error:'The same request is still running. No second model call was started.'},409,{'Retry-After':'2'});
-  if(record.state==='failed')return json({error:record.note||'The previous request failed.'},record.http_status,
-    record.http_status===429?{'X-Sparkle-Safe-Retry':'true','Retry-After':'10'}:{});
+  if(record.state==='failed'){
+    const match=/^Model service returned HTTP (\d+)\./.exec(record.note||'');
+    const providerStatus=match?Number(match[1]):record.http_status;
+    const headers=match?{'X-Sparkle-Provider-Status':String(providerStatus)}:{};
+    if(providerStatus===429||(providerStatus>=500&&providerStatus<=599)){
+      headers['X-Sparkle-Safe-Retry']='true';headers['Retry-After']=providerStatus===429?'10':'2';
+    }
+    return json({error:(record.note||'The previous request failed.')+' No tokens were charged.'},record.http_status,headers);
+  }
   fail(409,'This request needs admin reconciliation or its response expired. It will not be charged twice.');
+}
+function providerErrorDetail(raw) {
+  let value;try{value=JSON.parse(raw);}catch{return '';}
+  const error=value?.error;
+  const detail=(typeof error==='string'?error:null)||
+    (typeof error?.message==='string'?error.message:null)||
+    (typeof value?.detail==='string'?value.detail:null)||
+    (typeof value?.message==='string'?value.message:null)||
+    (typeof value?.title==='string'?value.title:null)||'';
+  return String(detail).replace(/Bearer\s+\S+/gi,'Bearer [redacted]')
+    .replace(/nvapi-[A-Za-z0-9_-]{8,}/gi,'[redacted]').slice(0,500);
 }
 function modelBody(data,env) {
   if(data.stream===true)fail(400,'This pilot uses complete responses with confirmed token usage.');
@@ -342,17 +360,19 @@ async function inference(request,env) {
       method:'POST',redirect:'manual',signal:AbortSignal.timeout(240000),
       headers:{'Authorization':'Bearer '+env.NVIDIA_API_KEY,'Content-Type':'application/json'},body:payload});
     if(!upstream.ok){
-      // An explicit provider HTTP response is a confirmed failed request, including 5xx.
-      // Only transport/parse ambiguity belongs in reconciliation.
-      const provider5xx=upstream.status>=500&&upstream.status<=599;
-      const definite=[400,401,403,404,422,429].includes(upstream.status)||provider5xx;
-      const safeRetry=upstream.status===429||provider5xx;
-      const status=upstream.status===429?429:502, note='Model service returned HTTP '+upstream.status+'.';
-      await sql(env,'UPDATE requests SET state=?,http_status=?,note=?,completed=? WHERE id=? AND state=\'inflight\'',
-        definite?'failed':'uncertain',status,note,now(),key).run();
+      // Every explicit provider HTTP response is a definite rejection, including
+      // 410 Gone. Only transport/parse ambiguity belongs in reconciliation.
+      const providerStatus=upstream.status;
+      const status=providerStatus>=300&&providerStatus<400?502:providerStatus;
+      const safeRetry=providerStatus===429||(providerStatus>=500&&providerStatus<=599);
+      const note='Model service returned HTTP '+providerStatus+'.';
+      await sql(env,"UPDATE requests SET state='failed',http_status=?,note=?,completed=? WHERE id=? AND state='inflight'",
+        status,note,now(),key).run();
       await upstream.body?.cancel();
-      return json({error:note+(definite?' No tokens were charged.':' Credits are held for admin reconciliation.')},status,
-        safeRetry?{'X-Sparkle-Safe-Retry':'true','Retry-After':upstream.status===429?'10':'2'}:{});
+      return json({error:note+' No tokens were charged.'},status,{
+        'X-Sparkle-Provider-Status':String(providerStatus),
+        ...(safeRetry?{'X-Sparkle-Safe-Retry':'true','Retry-After':providerStatus===429?'10':'2'}:{})
+      });
     }
     stage='reading model response';
     const raw=await upstream.text();if(raw.length>250000){stage='response size limit';throw new Error('Oversized provider response');}
@@ -381,7 +401,11 @@ async function adminRoutes(request,env,path) {
     await sql(env,'INSERT INTO admin_sessions VALUES (?,?)',await hash(session),now()+43200).run();
     return json({ok:true},200,{'Set-Cookie':`sparkle_admin=${session}; Path=/api/admin; Secure; HttpOnly; SameSite=Strict; Max-Age=43200`});
   }
-  const session=await admin(request,env);if(request.method!=='GET')sameOrigin(request);
+  const internalModelCheck=path==='/api/admin/model-check'&&request.method==='POST'&&
+    typeof env.ENGINE_SECRET==='string'&&env.ENGINE_SECRET.length>=43&&
+    equalText(request.headers.get('X-Sparkle-Relay')||'',env.ENGINE_SECRET);
+  const session=internalModelCheck?null:await admin(request,env);
+  if(!internalModelCheck&&request.method!=='GET')sameOrigin(request);
   if(path==='/api/admin/logout'&&request.method==='POST'){
     await sql(env,'DELETE FROM admin_sessions WHERE hash=?',session).run();
     return json({ok:true},200,{'Set-Cookie':'sparkle_admin=; Path=/api/admin; Secure; HttpOnly; SameSite=Strict; Max-Age=0'});
@@ -395,11 +419,13 @@ async function adminRoutes(request,env,path) {
         method:'POST',redirect:'manual',signal:AbortSignal.timeout(45000),
         headers:{Authorization:'Bearer '+env.NVIDIA_API_KEY,'Content-Type':'application/json'},
         body:JSON.stringify(modelBody({messages:[{role:'user',content:'Reply with SPARKLE_READY only.'}],max_tokens:64},env))});
-      if(!response.ok){await response.body?.cancel();return json({ok:false,message:'Model service returned HTTP '+response.status+'.',http_status:response.status},502);}
-      const value=await response.json(),p=value.usage?.prompt_tokens,c=value.usage?.completion_tokens;
+      const raw=await response.text();
+      if(!response.ok)return json({ok:false,message:'Model service returned HTTP '+response.status+'.',
+        http_status:response.status,provider_detail:providerErrorDetail(raw)},502);
+      const value=JSON.parse(raw),p=value.usage?.prompt_tokens,c=value.usage?.completion_tokens;
       if(!Number.isSafeInteger(p)||!Number.isSafeInteger(c)||p<0||c<0||p+c<1||typeof value.choices?.[0]?.message?.content!=='string')
         return json({ok:false,message:'Model response or exact usage was missing.'},502);
-      await audit(env,'model-check','owner',`Provider reported ${p+c} tokens. No member credits changed.`);
+      await audit(env,'model-check',internalModelCheck?'engine':'owner',`Provider reported ${p+c} tokens. No member credits changed.`);
       return json({ok:true,message:'AI response and token usage verified.',prompt_tokens:p,completion_tokens:c,milliseconds:Date.now()-started});
     }catch{return json({ok:false,message:'Model connection check failed or timed out. No member credits changed.'},502);}
   }

@@ -97,6 +97,17 @@ class PlainRecoveryTests(unittest.TestCase):
         self.assertNotIn("Traceback", recovery["message"])
         self.assertNotIn("assert", recovery["message"])
 
+    def test_retired_model_endpoint_gets_specific_recovery_instructions(self):
+        recovery = simple_recovery({}, "Model API HTTP 410. The configured NVIDIA hosted model endpoint is no longer available.", "connection")
+        self.assertIn("hosted endpoint is no longer available", recovery["what_happened"])
+        self.assertIn("currently available model", recovery["next_step"])
+        self.assertIn("saved", recovery["meaning"])
+
+    def test_unsettled_request_gets_account_review_instructions(self):
+        recovery = simple_recovery({}, "Model API HTTP 409. An earlier request is still running or needs admin review.", "retry")
+        self.assertIn("has not settled", recovery["what_happened"])
+        self.assertIn("held tokens", recovery["next_step"])
+
     def test_corrected_assumption_supersedes_both_failed_variants_and_completes(self):
         ids = [self.failed_check(), self.failed_check(WRONG.replace("Hello", "Once"))]
         self.state["delivery"] = {"features": [{"feature": "Read text", "check_ids": ids}]}

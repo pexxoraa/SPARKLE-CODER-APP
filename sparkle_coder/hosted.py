@@ -112,7 +112,7 @@ class HostedAppService(AppService):
         config.docker_network = False
         config.docker_image = self.manager.image
         config.base_url = self.gateway_url + '/v1'
-        config.model = 'nvidia/nemotron-3-super-120b-a12b'
+        config.model = 'nvidia/nemotron-3.5-super-vl-120b-a12b'
         config._runtime_cloud = True
         config._runtime_api_key = self.account.secret if isinstance(self.account,GatewayAccount) else ''
         config.extra_body = {}

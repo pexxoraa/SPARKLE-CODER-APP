@@ -166,14 +166,21 @@ class NemotronClient:
                 return json.loads(raw)
             except urllib.error.HTTPError as exc:
                 exc.close()
+                provider_code = 0
+                try:
+                    provider_code = int(exc.headers.get("X-Sparkle-Provider-Status", "") or 0)
+                except (TypeError, ValueError):
+                    provider_code = 0
+                status = provider_code or exc.code
                 safe_retry = (self.config._runtime_cloud
                               and exc.headers.get('X-Sparkle-Safe-Retry') == 'true')
-                service_failure = safe_retry and exc.code in (500, 502, 503, 504)
+                service_failure = safe_retry and status in (500, 502, 503, 504)
                 retryable = (
-                    exc.code == 429
-                    or (retry_transport and exc.code in (500, 502, 503, 504)
-                        and (not self.config._runtime_cloud or safe_retry or exc.code in (503, 504)))
-                    or (self.config._runtime_cloud and exc.code == 409 and exc.headers.get("Retry-After"))
+                    status == 429
+                    or (retry_transport and status in (500, 502, 503, 504)
+                        and (not self.config._runtime_cloud or safe_retry or status in (503, 504)))
+                    or (self.config._runtime_cloud and not provider_code and status == 409
+                        and exc.headers.get("Retry-After"))
                 )
                 within_service_retry_cap = not service_failure or safe_service_retries < 2
                 if retryable and within_service_retry_cap and attempt < attempts - 1 and time.monotonic() < recovery_deadline:
@@ -187,20 +194,31 @@ class NemotronClient:
                     except (ValueError, TypeError):
                         delay = min(60, 2 ** attempt)
                     self.observe("model_retry", {"attempt": attempt + 2, "delay": delay,
-                                                 "reason": f"Model API HTTP {exc.code}"})
+                                                 "reason": f"Model API HTTP {status}"})
                     self.wait_retry(delay)
                     continue
                 hints = {
-                    401: ("Open Account and reconnect this device." if self.config._runtime_cloud else "Open Connect AI, replace the API key, test the connection, then resume this task."),
+                    400: ("The model provider rejected the request format or tool configuration. Check model compatibility and tool format."),
+                    401: ("The shared NVIDIA provider credential was rejected. The owner must replace or reconnect the provider key."
+                          if provider_code else "Open Account and reconnect this device." if self.config._runtime_cloud
+                          else "Open Connect AI, replace the API key, test the connection, then resume this task."),
                     402: "Not enough available credits. Open Account to check the balance and request a top-up.",
-                    409: "An earlier request is still running or needs admin review. Open Account; this request will not be charged twice.",
-                    403: "Check model access and endpoint permissions.",
-                    404: "Check the base URL and exact model ID.",
-                    400: "Check model tool support and extra_body; try JSON tool mode for a server without a tool parser.",
+                    403: ("The provider denied access to the shared model or endpoint. The owner must check NVIDIA API access."
+                          if provider_code else "Check model access and endpoint permissions."),
+                    404: ("The selected model or provider endpoint was not found. The owner must choose a supported model and verify the endpoint."
+                          if provider_code else "Check the base URL and exact model ID."),
+                    409: ("The provider reported a request conflict. Check provider status before retrying."
+                          if provider_code else "An earlier request is still running or needs admin review. Open Account; this request will not be charged twice."),
+                    410: "The configured NVIDIA hosted model endpoint is no longer available. The owner must switch to a currently available model, test it, then resume this saved task.",
+                    422: "The provider rejected the request or model input. Check the model's supported request format.",
+                    301: "The provider redirected the model request. Check the configured endpoint and provider routing.",
+                    302: "The provider redirected the model request. Check the configured endpoint and provider routing.",
+                    307: "The provider redirected the model request. Check the configured endpoint and provider routing.",
+                    308: "The provider redirected the model request. Check the configured endpoint and provider routing.",
                     429: "The endpoint is rate-limited; resume this session later.",
                 }
-                raise ModelError(f"Model API HTTP {exc.code}. {hints.get(exc.code, 'The endpoint is unavailable. Resume this saved task when it recovers.')}",
-                                 action="connection" if exc.code in (400, 401, 402, 403, 404) else "retry") from None
+                raise ModelError(f"Model API HTTP {status}. {hints.get(status, 'The endpoint is unavailable. Resume this saved task when it recovers.')}",
+                                 action="connection" if status in (301, 302, 307, 308, 400, 401, 402, 403, 404, 410, 422) else "retry") from None
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
                 if retry_transport and attempt < attempts - 1 and time.monotonic() < recovery_deadline:
                     delay = min(15, 2 ** attempt)
@@ -265,7 +283,7 @@ class NemotronClient:
             "temperature": self.config.temperature, "top_p": self.config.top_p,
             "max_tokens": self.config.max_tokens, **self.config.extra_body,
         }
-        if "nemotron-3-" in self.config.model:
+        if self.config.model.startswith("nvidia/nemotron-3"):
             body["chat_template_kwargs"] = {**body.get("chat_template_kwargs", {}),
                 "enable_thinking": self.config.efficiency == "thorough", "force_nonempty_content": True}
         if self.config.tool_format == "native":

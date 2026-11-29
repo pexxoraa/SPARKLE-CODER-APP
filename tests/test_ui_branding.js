@@ -15,8 +15,8 @@ const shortSource=source.slice(
   source.indexOf('async function action(')
 );
 const shortModel=new Function(shortSource+'; return shortModel;')();
-assert.equal(shortModel('nvidia/nemotron-3-super-120b-a12b'),'SPARKLE Core');
-assert.equal(shortModel('nvidia/nemotron-3-nano-30b-a3b'),'SPARKLE Fast');
+assert.equal(shortModel('nvidia/nemotron-3.5-super-vl-120b-a12b'),'SPARKLE Core');
+assert.equal(shortModel('nvidia/nemotron-3.5-lightning-30b-a3b'),'SPARKLE Fast');
 assert.equal(shortModel('nvidia/nemotron-3-ultra-550b-a55b'),'SPARKLE Advanced');
 assert.equal(shortModel('nvidia/unknown'),'SPARKLE AI');
 

@@ -28,7 +28,7 @@ window.SparkleCloud=(()=>{
     return account||value;
   }
   function waiting(message){return {version:'0.8.0',projects:[],selected_project:null,active_run:null,experience:'simple',storage:{},account,
-    engine:{available:false,message},settings:{base_url:location.origin+'/v1',cloud_gateway_url:location.origin+'/v1',model:'nvidia/nemotron-3-super-120b-a12b',key_configured:true,connected:false,execution:'docker',efficiency:'efficient',max_steps:24,max_seconds:900,max_total_tokens:200000,command_timeout:120,max_tokens:8192,context_chars:24000}};}
+    engine:{available:false,message},settings:{base_url:location.origin+'/v1',cloud_gateway_url:location.origin+'/v1',model:'nvidia/nemotron-3.5-super-vl-120b-a12b',key_configured:true,connected:false,execution:'docker',efficiency:'efficient',max_steps:24,max_seconds:900,max_total_tokens:200000,command_timeout:120,max_tokens:8192,context_chars:24000}};}
   async function request(path,body){
     if(path==='/state'){
       info=await read(await send('/api/info'));await status();
