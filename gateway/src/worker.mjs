@@ -50,7 +50,7 @@ function security(response,request) {
   const result = new Response(response.body, response);
   Object.entries({'Cache-Control':'no-store','Referrer-Policy':'no-referrer',
     'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY',
-    'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' data:; img-src 'self' data: https://upload.wikimedia.org https://thumb.wikimedia.org; font-src 'self' data:; connect-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"})
+    'Content-Security-Policy':"default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' data:; img-src 'self' data: https://upload.wikimedia.org https://thumb.wikimedia.org; font-src 'self' data:; connect-src 'self' https://cloudflareinsights.com; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"})
     .forEach(([key,value]) => result.headers.set(key,value));
   return result;
 }
@@ -546,8 +546,24 @@ async function updateRuntimeEngineOrigin(request,env){
   await audit(env,'engine-origin-updated',parsed.hostname,'Owner recovery published a healthy engine origin');
   return json({ok:true,origin:parsed.origin});
 }
+function canonicalWorkerAlias(request,env){
+  // The workers.dev hostname and custom domain are separate browser origins.
+  // Redirect browser navigations and asset reads to one canonical origin so
+  // account device identity, localStorage, PWA state and service-worker caches
+  // cannot silently split between two copies of the same workspace.
+  if(!['GET','HEAD'].includes(request.method))return null;
+  const current=new URL(request.url);
+  if(!current.hostname.endsWith('.workers.dev')||current.pathname==='/healthz')return null;
+  let canonical;
+  try{canonical=new URL(String(env.CANONICAL_ORIGIN||''));}catch{return null;}
+  if(canonical.protocol!=='https:'||canonical.username||canonical.password||
+     canonical.pathname!=='/'||canonical.search||canonical.hash||canonical.origin===current.origin)return null;
+  canonical.pathname=current.pathname;canonical.search=current.search;
+  return Response.redirect(canonical.href,308);
+}
 export async function route(request,env) {
   const url=new URL(request.url),path=url.pathname;
+  const alias=canonicalWorkerAlias(request,env);if(alias)return alias;
   if((request.method==='GET'||request.method==='HEAD')&&path==='/'&&env.ASSETS){
     const target=new URL(request.url);target.pathname='/index.html';target.search='';target.hash='';
     return env.ASSETS.fetch(new Request(target,request));
